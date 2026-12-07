@@ -20,7 +20,12 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { ResizeMode, Video } from "expo-av";
 import * as SecureStore from "expo-secure-store";
-import { requestAccountCode, verifyAccountCode } from "./account.mjs";
+import {
+  createAccount,
+  loginAccount,
+  requestAccountCode,
+  verifyRegistrationCode,
+} from "./account.mjs";
 import { askBriflia } from "./briflia.mjs";
 import { fetchTodayNews } from "./news.mjs";
 
@@ -52,6 +57,11 @@ export default function App() {
   const [accountName, setAccountName] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordConfirmation, setPasswordConfirmation] = useState("");
+  const [verificationToken, setVerificationToken] = useState("");
+  const [authMode, setAuthMode] = useState("login");
   const [accountStep, setAccountStep] = useState("details");
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState("");
@@ -80,7 +90,15 @@ export default function App() {
         if (active && value) {
           const storedAccount = JSON.parse(value);
           if (storedAccount?.id && storedAccount?.email && storedAccount?.name) {
-            setAccount(storedAccount);
+            if (storedAccount.username && storedAccount.sessionToken) {
+              setAccount(storedAccount);
+            } else {
+              setAccountName(storedAccount.name);
+              setAccountEmail(storedAccount.email);
+              setAuthMode("signup");
+              setAccountError("Votre ancien compte doit être mis à jour : vérifiez votre e-mail puis choisissez un nom d’utilisateur et un mot de passe.");
+              return SecureStore.deleteItemAsync(ACCOUNT_STORAGE_KEY);
+            }
           } else {
             return SecureStore.deleteItemAsync(ACCOUNT_STORAGE_KEY);
           }
@@ -199,20 +217,69 @@ export default function App() {
     setAccountError("");
     setAccountBusy(true);
     try {
-      const result = await verifyAccountCode(ACCOUNT_API_URL, {
+      const result = await verifyRegistrationCode(ACCOUNT_API_URL, {
         email: accountEmail,
         code: verificationCode,
       });
-      if (!result.account?.email || !result.account?.id || !result.account?.name || !result.account?.sessionToken) {
-        throw new Error("Le service de compte doit être mis à jour avec la dernière version de Code.gs avant de vous connecter.");
+      if (!result.verificationToken) {
+        throw new Error("Le service n’a pas confirmé l’adresse e-mail. Réessayez.");
       }
-      await SecureStore.setItemAsync(ACCOUNT_STORAGE_KEY, JSON.stringify(result.account));
-      setAccount(result.account);
+      setVerificationToken(result.verificationToken);
+      setAccountStep("credentials");
     } catch (verifyError) {
       setAccountError(verifyError.message || "Le code n’a pas pu être vérifié.");
     } finally {
       setAccountBusy(false);
     }
+  };
+
+  const finishAccountCreation = async () => {
+    setAccountError("");
+    setAccountBusy(true);
+    try {
+      const result = await createAccount(ACCOUNT_API_URL, {
+        verificationToken,
+        username,
+        password,
+        passwordConfirmation,
+      });
+      if (!result.account?.email || !result.account?.id || !result.account?.name) {
+        throw new Error("Le service n’a pas terminé la création du compte.");
+      }
+      await SecureStore.setItemAsync(ACCOUNT_STORAGE_KEY, JSON.stringify(result.account));
+      setAccount(result.account);
+    } catch (createError) {
+      setAccountError(createError.message || "Impossible de créer le compte.");
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const signIn = async () => {
+    setAccountError("");
+    setAccountBusy(true);
+    try {
+      const result = await loginAccount(ACCOUNT_API_URL, { username, password });
+      if (!result.account?.email || !result.account?.id || !result.account?.name) {
+        throw new Error("Le service n’a pas confirmé la connexion.");
+      }
+      await SecureStore.setItemAsync(ACCOUNT_STORAGE_KEY, JSON.stringify(result.account));
+      setAccount(result.account);
+    } catch (loginError) {
+      setAccountError(loginError.message || "Connexion impossible.");
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const switchAuthMode = (mode) => {
+    setAuthMode(mode);
+    setAccountStep("details");
+    setVerificationCode("");
+    setVerificationToken("");
+    setPassword("");
+    setPasswordConfirmation("");
+    setAccountError("");
   };
 
   const signOut = async () => {
@@ -223,6 +290,11 @@ export default function App() {
       setAccountName("");
       setAccountEmail("");
       setVerificationCode("");
+      setUsername("");
+      setPassword("");
+      setPasswordConfirmation("");
+      setVerificationToken("");
+      setAuthMode("login");
       setAccountStep("details");
       setConsentAccepted(false);
       setShowIntro(false);
@@ -273,7 +345,7 @@ export default function App() {
   if (showIntro) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} />
+        <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} hidden={false} />
         <View style={styles.intro}>
           <Animated.View
             style={[
@@ -330,7 +402,7 @@ export default function App() {
   if (!accountLoaded) {
     return (
       <SafeAreaView style={[styles.safeArea, styles.centeredState]}>
-        <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} />
+        <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} hidden={false} />
         <ActivityIndicator color={COLORS.coral} size="large" />
         <Text style={styles.stateCopy}>Préparation de votre espace…</Text>
       </SafeAreaView>
@@ -338,9 +410,25 @@ export default function App() {
   }
 
   if (!account) {
+    const isSignup = authMode === "signup";
+    const isLogin = !isSignup;
+    const authTitle = isLogin
+      ? "Heureux de vous revoir."
+      : accountStep === "details"
+        ? "Bienvenue chez vous."
+        : accountStep === "code"
+          ? "Vérifiez votre e-mail."
+          : "Choisissez vos identifiants.";
+    const authEyebrow = isLogin
+      ? "VOTRE ESPACE PERSONNEL"
+      : accountStep === "code"
+        ? "VÉRIFICATION SÉCURISÉE"
+        : accountStep === "credentials"
+          ? "DERNIÈRE ÉTAPE"
+          : "CRÉATION DE VOTRE COMPTE";
     return (
       <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} />
+        <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} hidden={false} />
         <ScrollView contentContainerStyle={styles.authScroll}>
           <View style={styles.authTop}>
             <Image source={logo} style={styles.authLogo} accessible accessibilityLabel="Logo Briefly" />
@@ -348,17 +436,51 @@ export default function App() {
             <Text style={styles.authEdition}>L’ACTUALITÉ, À L’ESSENTIEL</Text>
           </View>
           <View style={styles.authCard}>
-            <Text style={styles.authEyebrow}>{accountStep === "details" ? "VOTRE ESPACE PERSONNEL" : "VÉRIFICATION SÉCURISÉE"}</Text>
+            <Text style={styles.authEyebrow}>{authEyebrow}</Text>
             <Text style={styles.authTitle} accessibilityRole="header">
-              {accountStep === "details" ? "Bienvenue chez vous." : "Vérifiez votre e-mail."}
+              {authTitle}
             </Text>
             <Text style={styles.authDescription}>
-              {accountStep === "details"
-                ? "Créez votre compte pour retrouver chaque jour votre sélection d’actualités."
-                : `Nous avons envoyé un code à 6 chiffres à ${accountEmail}.`}
+              {isLogin
+                ? "Connectez-vous avec votre nom d’utilisateur et votre mot de passe."
+                : accountStep === "details"
+                  ? "Confirmez votre e-mail ; vous choisirez ensuite un nom d’utilisateur et un mot de passe."
+                  : accountStep === "code"
+                    ? `Nous avons envoyé un code à 6 chiffres à ${accountEmail}.`
+                    : "Votre e-mail est vérifié. Définissez les identifiants à utiliser lors de vos prochaines connexions."}
             </Text>
 
-            {accountStep === "details" ? (
+            {isLogin ? (
+              <>
+                <Text style={styles.inputLabel}>NOM D’UTILISATEUR</Text>
+                <TextInput
+                  accessibilityLabel="Nom d’utilisateur"
+                  autoCapitalize="none"
+                  autoComplete="username"
+                  autoCorrect={false}
+                  onChangeText={setUsername}
+                  placeholder="ex. camille.martin"
+                  placeholderTextColor="#8490a5"
+                  returnKeyType="next"
+                  style={styles.textInput}
+                  value={username}
+                />
+                <Text style={styles.inputLabel}>MOT DE PASSE</Text>
+                <TextInput
+                  accessibilityLabel="Mot de passe"
+                  autoCapitalize="none"
+                  autoComplete="current-password"
+                  onChangeText={setPassword}
+                  onSubmitEditing={signIn}
+                  placeholder="Votre mot de passe"
+                  placeholderTextColor="#8490a5"
+                  returnKeyType="go"
+                  secureTextEntry
+                  style={styles.textInput}
+                  value={password}
+                />
+              </>
+            ) : accountStep === "details" ? (
               <>
                 <Text style={styles.inputLabel}>VOTRE NOM</Text>
                 <TextInput
@@ -388,7 +510,7 @@ export default function App() {
                   value={accountEmail}
                 />
               </>
-            ) : (
+            ) : accountStep === "code" ? (
               <>
                 <Text style={styles.inputLabel}>CODE DE VÉRIFICATION</Text>
                 <TextInput
@@ -403,9 +525,53 @@ export default function App() {
                   value={verificationCode}
                 />
               </>
+            ) : (
+              <>
+                <Text style={styles.inputLabel}>NOM D’UTILISATEUR</Text>
+                <TextInput
+                  accessibilityLabel="Choisir un nom d’utilisateur"
+                  autoCapitalize="none"
+                  autoComplete="username-new"
+                  autoCorrect={false}
+                  maxLength={24}
+                  onChangeText={setUsername}
+                  placeholder="3 à 24 caractères"
+                  placeholderTextColor="#8490a5"
+                  returnKeyType="next"
+                  style={styles.textInput}
+                  value={username}
+                />
+                <Text style={styles.inputLabel}>MOT DE PASSE (10 CARACTÈRES MINIMUM)</Text>
+                <TextInput
+                  accessibilityLabel="Créer un mot de passe d’au moins 10 caractères"
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  onChangeText={setPassword}
+                  placeholder="Créer un mot de passe"
+                  placeholderTextColor="#8490a5"
+                  returnKeyType="next"
+                  secureTextEntry
+                  style={styles.textInput}
+                  value={password}
+                />
+                <Text style={styles.inputLabel}>CONFIRMER LE MOT DE PASSE</Text>
+                <TextInput
+                  accessibilityLabel="Confirmer le mot de passe"
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  onChangeText={setPasswordConfirmation}
+                  onSubmitEditing={finishAccountCreation}
+                  placeholder="Saisir à nouveau le mot de passe"
+                  placeholderTextColor="#8490a5"
+                  returnKeyType="done"
+                  secureTextEntry
+                  style={styles.textInput}
+                  value={passwordConfirmation}
+                />
+              </>
             )}
 
-            {accountStep === "details" ? (
+            {isSignup && accountStep === "details" ? (
               <Pressable
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: consentAccepted }}
@@ -426,23 +592,37 @@ export default function App() {
             ) : null}
             <Pressable
               accessibilityRole="button"
-              disabled={accountBusy || (accountStep === "details" && !consentAccepted)}
-              onPress={accountStep === "details" ? sendAccountCode : confirmAccountCode}
+              disabled={accountBusy || (isSignup && accountStep === "details" && !consentAccepted)}
+              onPress={
+                isLogin
+                  ? signIn
+                  : accountStep === "details"
+                    ? sendAccountCode
+                    : accountStep === "code"
+                      ? confirmAccountCode
+                      : finishAccountCreation
+              }
               style={({ pressed }) => [
                 styles.primaryButton,
                 pressed && styles.articlePressed,
-                (accountBusy || (accountStep === "details" && !consentAccepted)) && styles.buttonDisabled,
+                (accountBusy || (isSignup && accountStep === "details" && !consentAccepted)) && styles.buttonDisabled,
               ]}
             >
               {accountBusy ? (
                 <ActivityIndicator color={COLORS.navy} />
               ) : (
                 <Text style={styles.primaryButtonText}>
-                  {accountStep === "details" ? "Créer mon compte" : "Vérifier et continuer"}
+                  {isLogin
+                    ? "Se connecter"
+                    : accountStep === "details"
+                      ? "Continuer par e-mail"
+                      : accountStep === "code"
+                        ? "Vérifier l’e-mail"
+                        : "Créer mon compte"}
                 </Text>
               )}
             </Pressable>
-            {accountStep === "code" ? (
+            {isSignup && accountStep === "code" ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
@@ -455,9 +635,34 @@ export default function App() {
                 <Text style={styles.textButtonLabel}>Modifier mon e-mail</Text>
               </Pressable>
             ) : null}
+            {isSignup && accountStep === "credentials" ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setAccountStep("details");
+                  setVerificationCode("");
+                  setVerificationToken("");
+                  setAccountError("");
+                }}
+                style={styles.textButton}
+              >
+                <Text style={styles.textButtonLabel}>Recommencer la vérification de l’e-mail</Text>
+              </Pressable>
+            ) : null}
             <Text style={styles.privacyNote}>
-              Un code temporaire confirme votre adresse. Aucun mot de passe n’est demandé.
+              {isLogin
+                ? "Votre mot de passe n’est jamais enregistré sur cet appareil."
+                : "Le code confirme votre adresse. Seule une empreinte sécurisée du mot de passe est conservée côté service."}
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => switchAuthMode(isLogin ? "signup" : "login")}
+              style={styles.textButton}
+            >
+              <Text style={styles.textButtonLabel}>
+                {isLogin ? "Pas encore de compte ? Créer un compte" : "Déjà un compte ? Se connecter"}
+              </Text>
+            </Pressable>
           </View>
           <Text style={styles.authFooter}>Votre journal, pensé pour vous.</Text>
         </ScrollView>
@@ -472,7 +677,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} />
+      <StatusBar style="light" backgroundColor={COLORS.navy} translucent={false} hidden={false} />
       <View style={styles.newsHeader}>
         <View style={styles.headerBrand}>
           <Image source={logo} style={styles.headerLogo} accessible accessibilityLabel="Logo Briefly" />

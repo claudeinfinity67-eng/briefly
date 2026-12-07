@@ -84,20 +84,24 @@ Pour utiliser une autre source, configurez l’URL HTTPS dans `EXPO_PUBLIC_NEWS_
 
 Expo embarque les variables `EXPO_PUBLIC_*` directement dans l’application. Elles ne sont jamais secrètes : **ne mettez pas de clé privée, jeton ou mot de passe dans le mobile, un fichier `.env` commité, ou une variable `EXPO_PUBLIC_*`**. Pour une autre API d’actualité exigeant une clé privée, son intégration nécessitera également un proxy côté serveur. Briflia utilise le proxy Apps Script décrit ci-dessous; sa clé ne va pas dans l’app.
 
-## Compte obligatoire et Google Sheets
+## Compte et Google Sheets
 
-Au premier lancement, Briefly demande le nom et l’adresse e-mail, puis envoie un code à usage unique de 6 chiffres. Seule une adresse vérifiée peut accéder au journal. Le nom, l’adresse vérifiée et la date de création sont inscrits dans un onglet `Comptes`; la session de l’appareil est conservée dans le stockage sécurisé iOS/Android. Aucun mot de passe n’est collecté. La déconnexion supprime la session locale et demande un nouveau code à la prochaine connexion.
+À la création du compte, Briefly demande le nom et l’adresse e-mail, envoie un code à usage unique de 6 chiffres, puis invite à choisir un nom d’utilisateur et un mot de passe d’au moins 10 caractères. Les connexions suivantes utilisent uniquement le nom d’utilisateur et le mot de passe. L’e-mail sert à vérifier l’adresse lors de l’inscription ; aucun parcours de récupération de mot de passe n’est actuellement proposé.
+
+L’onglet `Comptes` contient l’identifiant, le nom, l’e-mail vérifié, la date de création, le nom d’utilisateur et un sel avec une empreinte PBKDF2-HMAC-SHA-256 du mot de passe. Le mot de passe en clair n’est jamais écrit dans Sheets. Le jeton de session est conservé dans le stockage sécurisé iOS/Android ; la déconnexion le supprime de l’appareil.
+
+Les comptes créés avec l’ancienne version sans mot de passe peuvent être convertis : après mise à jour de l’application et du script, l’appareil propose de vérifier à nouveau la même adresse e-mail et de définir les nouveaux identifiants. La ligne existante est complétée dans Sheets, sans créer de doublon.
 
 **Configuration administrateur à faire une fois avant de créer l’APK distribuable :**
 
 1. Créez un Google Sheet vide. Copiez l’identifiant entre `/d/` et `/edit` dans son URL.
 2. Ouvrez [script.google.com](https://script.google.com), créez un projet Apps Script, puis remplacez le contenu de `Code.gs` par `backend/google-apps-script/Code.gs`. Remplacez `REMPLACER_PAR_ID_DU_GOOGLE_SHEET` par l’identifiant copié. Ne rendez pas le Sheet public.
-3. Dans Apps Script, choisissez **Déployer → Nouveau déploiement → Application Web**. Exécuter en tant que : **vous** ; accès : **Tout le monde**. Déployez et autorisez l’accès à Sheets et l’envoi d’e-mails lorsque Google le demande. Copiez l’URL terminant par `/exec`.
+3. Dans Apps Script, exécutez une fois `autoriserAppelExterne` depuis l’éditeur et acceptez l’autorisation Google pour les requêtes sortantes. Puis choisissez **Déployer → Nouveau déploiement → Application Web**. Exécuter en tant que : **vous** ; accès : **Tout le monde**. Déployez et autorisez l’accès à Sheets et l’envoi d’e-mails lorsque Google le demande. Copiez l’URL terminant par `/exec`.
 4. Pour tester localement, copiez `mobile/.env.example` vers `mobile/.env`, collez l’URL dans `EXPO_PUBLIC_ACCOUNT_API_URL`, puis relancez Expo. Ne commitez jamais `mobile/.env`.
 5. Pour les APK GitHub Actions, dans **Settings → Secrets and variables → Actions → Variables**, créez `EXPO_PUBLIC_ACCOUNT_API_URL` avec la même URL `/exec`. Le workflow refusera de construire un APK si cette variable manque.
 6. Après avoir déployé le script et configuré la variable, lancez **Générer l’APK Android** dans l’onglet Actions, avec un tag `briefly-v*`. Ce workflow compile l’APK directement et n’exige pas de jeton EAS.
 
-Le code temporaire expire après 10 minutes ; le script limite les renvois à un par minute et les essais à cinq par code. Google Apps Script applique des quotas d’envoi de courriels et convient à un prototype ou à un petit lancement, pas à une authentification à grande échelle. Restreignez l’accès au Sheet aux seules personnes administratrices et définissez une durée de conservation/suppression des données conforme à votre politique de confidentialité. Pour un service plus important, migrez l’authentification et le stockage vers un fournisseur dédié.
+Le code temporaire expire après 10 minutes ; le script limite les renvois à un par minute, les essais à cinq par code et les connexions échouées à cinq par période de 10 minutes pour chaque nom d’utilisateur. Google Apps Script applique des quotas d’envoi de courriels et convient à un prototype ou à un petit lancement, pas à une authentification à grande échelle. Restreignez l’accès au Sheet aux seules personnes administratrices et définissez une durée de conservation/suppression des données conforme à votre politique de confidentialité. Pour un service plus important, migrez l’authentification et le stockage vers un fournisseur dédié.
 
 ## Distribution Android et iOS
 
