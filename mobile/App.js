@@ -33,7 +33,7 @@ const logo = require("./assets/briefly-logo.png");
 const animation = require("./assets/briefly-logo-animation.mp4");
 const ACCOUNT_API_URL = process.env.EXPO_PUBLIC_ACCOUNT_API_URL?.trim() || "";
 const NEWS_API_URL = process.env.EXPO_PUBLIC_NEWS_API_URL?.trim()
-  || "https://fr.euronews.com/rss?format=mrss&level=theme&name=news";
+  || "https://fr.euronews.com/en-continu";
 const ACCOUNT_STORAGE_KEY = "briefly.verified-account";
 
 function formattedToday() {
