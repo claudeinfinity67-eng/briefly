@@ -1,10 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  filterArticlesForDay,
   fetchTodayNews,
+  getLocalDayKey,
   normalizeEuronewsFeed,
   normalizeNewsResponse,
 } from "../news.mjs";
+
+test("keeps only today's news and treats missing dates as newly received", () => {
+  const today = new Date(2026, 11, 8, 12);
+  const articles = [
+    { id: "today", publishedAt: new Date(2026, 11, 8, 9).toISOString() },
+    { id: "yesterday", publishedAt: new Date(2026, 11, 7, 23, 59).toISOString() },
+    { id: "tomorrow", publishedAt: new Date(2026, 11, 9, 0, 1).toISOString() },
+    { id: "undated", publishedAt: "" },
+    { id: "unparseable", publishedAt: "date inconnue" },
+  ];
+
+  assert.equal(getLocalDayKey(today), "2026-12-08");
+  assert.deepEqual(
+    filterArticlesForDay(articles, today).map((article) => article.id),
+    ["today", "undated", "unparseable"],
+  );
+});
 
 test("uses the first Euronews RSS item as the lead story", () => {
   const articles = normalizeEuronewsFeed(`
@@ -86,11 +105,15 @@ test("reports an unexpected response schema", () => {
 });
 
 test("fetches JSON news and reports network, HTTP and JSON errors", async () => {
-  const articles = await fetchTodayNews("https://example.test/news", async () => ({
-    ok: true,
-    headers: { get: () => "application/json" },
-    text: async () => JSON.stringify([{ title: "Article", url: "https://example.test/story" }]),
-  }));
+  const articles = await fetchTodayNews("https://example.test/news", async (_url, options) => {
+    assert.equal(options.headers["Cache-Control"], "no-cache");
+    assert.equal(options.headers.Pragma, "no-cache");
+    return {
+      ok: true,
+      headers: { get: () => "application/json" },
+      text: async () => JSON.stringify([{ title: "Article", url: "https://example.test/story" }]),
+    };
+  });
   assert.equal(articles[0].title, "Article");
 
   await assert.rejects(

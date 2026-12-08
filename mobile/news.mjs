@@ -2,6 +2,23 @@ function text(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export function getLocalDayKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function filterArticlesForDay(articles, day = new Date()) {
+  const dayKey = typeof day === "string" ? day : getLocalDayKey(day);
+  return articles.filter((article) => {
+    if (!article.publishedAt) return true;
+    const publishedDate = new Date(article.publishedAt);
+    return Number.isNaN(publishedDate.getTime())
+      || getLocalDayKey(publishedDate) === dayKey;
+  });
+}
+
 function articleUrl(value) {
   try {
     const url = new URL(value);
@@ -91,7 +108,11 @@ export async function fetchTodayNews(apiUrl, fetchImpl = fetch) {
   let response;
   try {
     response = await fetchImpl(apiUrl, {
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache",
+      },
     });
   } catch {
     throw new Error("Vérifiez votre connexion Internet et réessayez.");
